@@ -25,11 +25,11 @@ one colour.
 What was checked so far:
 
 - **On the laptop:** setting colours and returning to the firmware default. The
-  colour persists across brightness changes and suspend.
-- **In a headless GNOME Shell 50.1, with a simulated keyboard:** detection of
-  password fields in GNOME Shell dialogs and in a GTK 4 application, and the
-  preferences window.
-- **Not checked yet:** the lock screen, Firefox, Chrome and Qt applications.
+  colour persists across brightness changes and suspend. The keyboard turns red
+  for polkit prompts, the lock screen and password fields in Google Chrome 159.
+- **In a headless GNOME Shell 50.1, with a simulated keyboard:** detection in a
+  GTK 4 application, and the preferences window.
+- **Not checked yet:** Firefox and Qt applications.
 
 Check your controller with:
 
