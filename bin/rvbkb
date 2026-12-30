@@ -5,12 +5,14 @@
 import argparse
 import fcntl
 import glob
+import json
 import os
 import re
 import signal
 import struct
 import subprocess
 import sys
+import time
 
 HID_ID = "0018:00000B05:00005570"  # bus (I2C) : vendor : product
 BUS_NAME = "io.github.mrskyce.rvbkb"
@@ -25,9 +27,18 @@ INTROSPECTION = f"""
     <method name="SetBase"><arg type="s" name="color" direction="in"/></method>
     <!-- Temporary colour, dropped when empty or when the caller disconnects. -->
     <method name="SetAlert"><arg type="s" name="color" direction="in"/></method>
+    <!-- Flashes, hidden while an alert is active. -->
+    <method name="Flash">
+      <arg type="s" name="color" direction="in"/>
+      <arg type="u" name="count" direction="in"/>
+    </method>
   </interface>
 </node>
 """
+FLASH_ON_MS = 250
+FLASH_OFF_MS = 150
+MAX_FLASHES = 10
+CLAUDE_MIN_SECONDS = 30
 
 
 def parse_color(text):
@@ -100,16 +111,24 @@ def apply_color(color):
 
 
 class State:
-    """A resting colour, temporarily overridden by one alert per client."""
+    """A resting colour, overridden by flashes, then by one alert per client."""
 
     def __init__(self, apply):
         self._apply = apply
         self.base = ""
+        self.flash = None
         self.alerts = {}
 
     @property
     def color(self):
-        return next(reversed(self.alerts.values()), self.base)
+        resting = self.base if self.flash is None else self.flash
+        return next(reversed(self.alerts.values()), resting)
+
+    def set_flash(self, color):
+        before = self.color
+        self.flash = color
+        if self.color != before:
+            self._apply(self.color)
 
     def set_base(self, color):
         self.base = color
@@ -132,6 +151,30 @@ def run_daemon():
     loop = GLib.MainLoop()
     state = State(apply_color)
     watches = {}
+    steps = []  # pending (colour, duration) pairs, the current one first
+
+    def next_step():
+        steps.pop(0)
+        show_step()
+        return GLib.SOURCE_REMOVE
+
+    def show_step():
+        try:
+            state.set_flash(steps[0][0] if steps else None)
+        except OSError as error:
+            print(f"cannot flash: {error}", file=sys.stderr)
+        if steps:
+            GLib.timeout_add(steps[0][1], next_step)
+
+    def flash(color, count):
+        if not color or not 1 <= count <= MAX_FLASHES:
+            raise ValueError(f"expected a colour and 1 to {MAX_FLASHES} flashes")
+        if len(steps) >= 2 * MAX_FLASHES:
+            return  # enough flashes are already waiting
+        idle = not steps
+        steps.extend([(color, FLASH_ON_MS), ("000000", FLASH_OFF_MS)] * count)
+        if idle:
+            show_step()
 
     def forget(_connection, client):
         Gio.bus_unwatch_name(watches.pop(client))
@@ -145,6 +188,8 @@ def run_daemon():
             color = params[0] and parse_color(params[0])
             if method == "SetBase":
                 state.set_base(color)
+            elif method == "Flash":
+                flash(color, params[1])
             else:
                 if color and sender not in watches:
                     watches[sender] = Gio.bus_watch_name_on_connection(
@@ -171,8 +216,51 @@ def run_daemon():
         apply_color("")
 
 
-def alert_color(Gio, GLib):
+def call_service(method, *args):
+    """Call the service. The returned connection keeps an alert alive."""
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    signature = "(s)" if len(args) == 1 else "(su)"
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        bus.call_sync(BUS_NAME, OBJECT_PATH, INTERFACE, method,
+                      GLib.Variant(signature, args), None,
+                      Gio.DBusCallFlags.NONE, 2000, None)
+    except GLib.Error as error:
+        raise OSError(error.message) from error
+    return bus
+
+
+def claude_hook():
+    """Handle a Claude Code hook event, read as JSON on stdin."""
+    event = json.load(sys.stdin)
+    if os.environ.get("SSH_CONNECTION"):
+        return  # the keyboard in use is not the one of this machine
+    name = event["hook_event_name"]
+    if name == "Notification":
+        call_service("Flash", "ff8000", 2)
+        return
+    session = event["session_id"]
+    if not re.fullmatch(r"[\w-]+", session):
+        raise ValueError("invalid session_id")
+    stamp = os.path.join(os.environ["XDG_RUNTIME_DIR"], "rvbkb", session)
+    if name == "UserPromptSubmit":
+        os.makedirs(os.path.dirname(stamp), mode=0o700, exist_ok=True)
+        with open(stamp, "w", encoding="utf-8"):
+            pass
+    elif name == "Stop" and os.path.exists(stamp):
+        if time.time() - os.path.getmtime(stamp) >= CLAUDE_MIN_SECONDS:
+            call_service("Flash", "0000ff", 3)
+
+
+def alert_color():
     """Password colour chosen in the GNOME Shell extension."""
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
     try:
         source = Gio.SettingsSchemaSource.new_from_directory(
             EXTENSION_SCHEMAS, Gio.SettingsSchemaSource.get_default(), True)
@@ -184,19 +272,12 @@ def alert_color(Gio, GLib):
 
 def run_alert(command):
     """Run a command with the password colour, and return its exit status."""
-    import gi
-    gi.require_version("Gio", "2.0")
-    from gi.repository import Gio, GLib
-
     # The service drops the alert when this connection closes, even on a crash.
     try:
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-        bus.call_sync(BUS_NAME, OBJECT_PATH, INTERFACE, "SetAlert",
-                      GLib.Variant("(s)", (alert_color(Gio, GLib),)), None,
-                      Gio.DBusCallFlags.NONE, 2000, None)
-    except GLib.Error as error:
+        connection = call_service("SetAlert", alert_color())  # noqa: F841
+    except OSError as error:
         # The colour is optional, the command is not.
-        print(f"rvbkb: {error.message}", file=sys.stderr)
+        print(f"rvbkb: {error}", file=sys.stderr)
     with subprocess.Popen(command) as process:
         while True:
             try:
@@ -216,6 +297,11 @@ def main():
     alert = commands.add_parser(
         "alert", help="use the password colour while a command runs")
     alert.add_argument("argv", metavar="COMMAND", nargs=argparse.REMAINDER)
+    flash = commands.add_parser("flash", help="flash a colour")
+    flash.add_argument("rgb", metavar="RRGGBB")
+    flash.add_argument("--count", type=int, default=3, choices=range(1, MAX_FLASHES + 1),
+                       metavar=f"1-{MAX_FLASHES}", help="number of flashes (default: 3)")
+    commands.add_parser("claude-hook", help="handle a Claude Code hook event")
     commands.add_parser("daemon", help="run the D-Bus session service")
     args = parser.parse_args()
     try:
@@ -232,9 +318,13 @@ def main():
             if not args.argv:
                 parser.error("alert: missing command")
             sys.exit(run_alert(args.argv))
+        elif args.command == "flash":
+            call_service("Flash", parse_color(args.rgb), args.count)
+        elif args.command == "claude-hook":
+            claude_hook()
         else:
             run_daemon()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, KeyError) as error:
         sys.exit(f"rvbkb: {error}")
 
 

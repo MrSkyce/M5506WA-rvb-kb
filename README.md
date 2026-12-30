@@ -3,7 +3,8 @@
 On this laptop, Linux only exposes a white keyboard backlight with a few
 brightness levels, although the hardware is RGB. `rvbkb` controls the colour,
 and its GNOME Shell extension **turns the keyboard red while a password field
-is focused**, or while `sudo` asks for a password in zsh.
+is focused**, or while `sudo` asks for a password in zsh. It can also flash when a long command
+or a Claude Code task ends.
 
 It runs entirely in user space: no kernel module, no DKMS, and nothing to sign
 for Secure Boot.
@@ -30,6 +31,8 @@ What was checked so far:
   `sudo` (sudo-rs 0.2.13) in zsh. The Quick Settings tile works.
 - **In a headless GNOME Shell 50.1, with a simulated keyboard:** detection in a
   GTK 4 application, and the preferences window.
+- **With simulated hardware only:** flashes, the long-command signal and the
+  Claude Code hooks.
 - **Not checked yet:** Firefox and Qt applications.
 
 Check your controller with:
@@ -62,7 +65,7 @@ Log out and back in, then enable the extension:
 gnome-extensions enable rvbkb@mrskyce.github.io
 ```
 
-To cover `sudo` in zsh, also add this line to `~/.zshrc`:
+To cover `sudo` and long commands in zsh, also add this line to `~/.zshrc`:
 
 ```sh
 source ~/.local/share/rvbkb/rvbkb.zsh
@@ -89,11 +92,13 @@ colour at the next password field:
 ~/.local/bin/rvbkb color 00ff00   # set a colour (RRGGBB)
 ~/.local/bin/rvbkb auto           # back to the firmware default
 ~/.local/bin/rvbkb alert COMMAND  # password colour while COMMAND runs
+~/.local/bin/rvbkb flash 0000ff --count 3
 ```
 
 Other programs can use the D-Bus session service. `SetBase` sets the resting
 colour; `SetAlert` sets a temporary colour that is dropped when its caller
-disconnects:
+disconnects; `Flash` flashes a colour. Alerts hide flashes, so a flash never
+masks the password colour:
 
 ```sh
 busctl --user call io.github.mrskyce.rvbkb /io/github/mrskyce/rvbkb \
@@ -119,6 +124,68 @@ standard behind Windows Dynamic Lighting. On the tested kernel it is bound to
 password is needed, it runs `sudo -v` with the password colour, then your
 command with the normal colour. The PAM and sudo configurations are untouched,
 and scripts are not affected. To bypass it once, use `command sudo`.
+
+### Long commands in zsh
+
+When a command lasts 30 seconds or more, the keyboard flashes twice: green if it
+succeeded, orange if it failed. Interrupted commands and interactive programs
+are ignored. To change this, set these variables in `~/.zshrc` before the
+`source` line:
+
+```sh
+RVBKB_LONG_COMMAND=60
+RVBKB_IGNORE=(vim less ssh htop)   # replaces the default list
+```
+
+### Claude Code hooks
+
+With the hooks below in `~/.claude/settings.json`, the keyboard flashes blue
+three times when Claude finishes a task of 30 seconds or more, and orange twice
+when it waits for a permission. Merge them with your existing hooks:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/rvbkb claude-hook >/dev/null 2>&1 || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/rvbkb claude-hook >/dev/null 2>&1 || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/rvbkb claude-hook >/dev/null 2>&1 || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Keep `|| true`: a `UserPromptSubmit` hook that exits with status 2 blocks the
+prompt.
 
 ## Limitations
 

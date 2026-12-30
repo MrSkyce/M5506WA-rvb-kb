@@ -28,8 +28,10 @@ install:
 	install -Dm644 shell/rvbkb.zsh $(DATADIR)/rvbkb/rvbkb.zsh
 	glib-compile-schemas --strict $(EXTDIR)/schemas
 	systemctl --user daemon-reload
+	systemctl --user try-restart rvbkb.service
 	busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
-	@echo "Log out and back in, then: gnome-extensions enable $(UUID)"
+	@echo "First install or extension update: log out and back in."
+	@echo "Then: gnome-extensions enable $(UUID)"
 
 uninstall:
 	-gnome-extensions disable $(UUID)

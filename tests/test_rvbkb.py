@@ -74,6 +74,16 @@ class StateTest(unittest.TestCase):
         self.state.set_alert("a", "")
         self.assertEqual(self.state.color, "00ff00")
 
+    def test_flash_below_alert(self):
+        self.state.set_base("00ff00")
+        self.state.set_flash("0000ff")
+        self.state.set_alert("a", "ff0000")
+        self.state.set_flash("000000")
+        self.state.set_flash("0000ff")
+        self.state.set_alert("a", "")
+        self.state.set_flash(None)
+        self.assertEqual(self.applied, ["00ff00", "0000ff", "ff0000", "0000ff", "00ff00"])
+
     def test_idle_never_writes(self):
         self.state.set_alert("a", "")
         self.assertEqual(self.applied, [])
