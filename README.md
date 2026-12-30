@@ -26,11 +26,10 @@ What was checked so far:
 
 - **On the laptop:** setting colours and returning to the firmware default. The
   colour persists across brightness changes and suspend. The keyboard turns red
-  for polkit prompts, the lock screen and password fields in Google Chrome 159.
+  for polkit prompts, the lock screen, password fields in Google Chrome 159 and
+  `sudo` (sudo-rs 0.2.13) in zsh. The Quick Settings tile works.
 - **In a headless GNOME Shell 50.1, with a simulated keyboard:** detection in a
   GTK 4 application, and the preferences window.
-- **With simulated hardware only:** the Quick Settings tile and the zsh
-  integration for `sudo`.
 - **Not checked yet:** Firefox and Qt applications.
 
 Check your controller with:
