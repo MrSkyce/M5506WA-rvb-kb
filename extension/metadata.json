@@ -1,0 +1,10 @@
+{
+  "uuid": "rvbkb@mrskyce.github.io",
+  "name": "RGB Keyboard Password Alert",
+  "description": "Changes the keyboard backlight colour while a password field is focused. Requires the rvbkb service.",
+  "shell-version": ["50"],
+  "session-modes": ["user", "unlock-dialog"],
+  "settings-schema": "org.gnome.shell.extensions.rvbkb",
+  "url": "https://github.com/MrSkyce/M5506WA-rvb-kb",
+  "version-name": "0.1.0"
+}

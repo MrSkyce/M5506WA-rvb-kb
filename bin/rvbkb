@@ -1,0 +1,197 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The rvbkb authors
+"""Control the RGB backlight of ITE5570 (0B05:5570) HID LampArray keyboards."""
+import argparse
+import fcntl
+import glob
+import os
+import re
+import signal
+import struct
+import sys
+
+HID_ID = "0018:00000B05:00005570"  # bus (I2C) : vendor : product
+BUS_NAME = "io.github.mrskyce.rvbkb"
+OBJECT_PATH = "/io/github/mrskyce/rvbkb"
+INTERFACE = "io.github.mrskyce.rvbkb.Keyboard"
+INTROSPECTION = f"""
+<node>
+  <interface name="{INTERFACE}">
+    <!-- Resting colour, RRGGBB. Empty string: firmware default. -->
+    <method name="SetBase"><arg type="s" name="color" direction="in"/></method>
+    <!-- Temporary colour, dropped when empty or when the caller disconnects. -->
+    <method name="SetAlert"><arg type="s" name="color" direction="in"/></method>
+  </interface>
+</node>
+"""
+
+
+def parse_color(text):
+    match = re.fullmatch(r"#?([0-9a-fA-F]{6})", text)
+    if not match:
+        raise ValueError(f"invalid colour {text!r}, expected RRGGBB")
+    return match[1].lower()
+
+
+class LampArray:
+    """HID LampArray access through hidraw feature reports.
+
+    Report IDs come from this controller's report descriptor.
+    """
+
+    ATTRIBUTES = 0x41
+    RANGE_UPDATE = 0x45
+    CONTROL = 0x46
+
+    @staticmethod
+    def find():
+        for uevent in sorted(glob.glob("/sys/class/hidraw/*/device/uevent")):
+            with open(uevent, encoding="utf-8") as file:
+                if f"HID_ID={HID_ID}" in file.read().splitlines():
+                    return "/dev/" + uevent.split("/")[4]
+        raise FileNotFoundError("no ITE5570 (0B05:5570) keyboard controller found")
+
+    def __enter__(self):
+        # Opened for each operation: survives re-enumeration and seat changes.
+        self.path = self.find()
+        self._fd = os.open(self.path, os.O_RDWR | os.O_CLOEXEC)
+        return self
+
+    def __exit__(self, *_exc):
+        os.close(self._fd)
+
+    def _ioctl(self, number, buffer):
+        # _IOC(_IOC_READ | _IOC_WRITE, 'H', number, len), see linux/hidraw.h
+        request = (3 << 30) | (len(buffer) << 16) | (ord("H") << 8) | number
+        fcntl.ioctl(self._fd, request, buffer)
+        return buffer
+
+    def _set_feature(self, data):
+        self._ioctl(0x06, bytearray(data))
+
+    def attributes(self):
+        buffer = self._ioctl(0x07, bytearray([self.ATTRIBUTES]) + bytearray(22))
+        names = ("lamps", "width_um", "height_um", "depth_um", "kind", "interval_us")
+        return dict(zip(names, struct.unpack("<H5I", buffer[1:])))
+
+    def set_color(self, color):
+        lamps = self.attributes()["lamps"]
+        if not lamps:
+            raise OSError("the controller reports no lamp")
+        self._set_feature([self.CONTROL, 0])  # host mode
+        # flags (1 = update complete), first lamp, last lamp, R, G, B, intensity
+        self._set_feature(struct.pack("<BBHH4B", self.RANGE_UPDATE, 1, 0, lamps - 1,
+                                      *bytes.fromhex(color), 255))
+
+    def set_auto(self):
+        self._set_feature([self.CONTROL, 1])  # firmware mode
+
+
+def apply_color(color):
+    with LampArray() as lamps:
+        if color:
+            lamps.set_color(color)
+        else:
+            lamps.set_auto()
+
+
+class State:
+    """A resting colour, temporarily overridden by one alert per client."""
+
+    def __init__(self, apply):
+        self._apply = apply
+        self.base = ""
+        self.alerts = {}
+
+    @property
+    def color(self):
+        return next(reversed(self.alerts.values()), self.base)
+
+    def set_base(self, color):
+        self.base = color
+        self._apply(self.color)
+
+    def set_alert(self, client, color):
+        if not color and client not in self.alerts:
+            return
+        self.alerts.pop(client, None)
+        if color:
+            self.alerts[client] = color
+        self._apply(self.color)
+
+
+def run_daemon():
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    loop = GLib.MainLoop()
+    state = State(apply_color)
+    watches = {}
+
+    def forget(_connection, client):
+        Gio.bus_unwatch_name(watches.pop(client))
+        try:
+            state.set_alert(client, "")
+        except OSError as error:
+            print(f"cannot drop alert: {error}", file=sys.stderr)
+
+    def on_call(connection, sender, _path, _iface, method, params, invocation):
+        try:
+            color = params[0] and parse_color(params[0])
+            if method == "SetBase":
+                state.set_base(color)
+            else:
+                if color and sender not in watches:
+                    watches[sender] = Gio.bus_watch_name_on_connection(
+                        connection, sender, Gio.BusNameWatcherFlags.NONE, None, forget)
+                state.set_alert(sender, color)
+            invocation.return_value(None)
+        except (OSError, ValueError) as error:
+            invocation.return_dbus_error(f"{BUS_NAME}.Error", str(error))
+
+    def on_bus(connection, _name):
+        interface = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION).interfaces[0]
+        connection.register_object(OBJECT_PATH, interface, on_call, None, None)
+
+    def on_name_lost(*_args):
+        print(f"cannot own {BUS_NAME} on the session bus", file=sys.stderr)
+        loop.quit()
+
+    Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE,
+                     on_bus, None, on_name_lost)
+    for number in (signal.SIGINT, signal.SIGTERM):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, loop.quit)
+    loop.run()
+    if state.color:
+        apply_color("")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="rvbkb", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("info", help="show the controller attributes (read-only)")
+    color = commands.add_parser("color", help="set the keyboard colour")
+    color.add_argument("rgb", metavar="RRGGBB")
+    commands.add_parser("auto", help="give control back to the firmware")
+    commands.add_parser("daemon", help="run the D-Bus session service")
+    args = parser.parse_args()
+    try:
+        if args.command == "info":
+            with LampArray() as lamps:
+                print(f"device: {lamps.path}")
+                for name, value in lamps.attributes().items():
+                    print(f"{name}: {value}")
+        elif args.command == "color":
+            apply_color(parse_color(args.rgb))
+        elif args.command == "auto":
+            apply_color("")
+        else:
+            run_daemon()
+    except (OSError, ValueError) as error:
+        sys.exit(f"rvbkb: {error}")
+
+
+if __name__ == "__main__":
+    main()

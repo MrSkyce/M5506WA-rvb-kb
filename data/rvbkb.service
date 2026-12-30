@@ -1,0 +1,9 @@
+[Unit]
+Description=RGB keyboard backlight service
+
+[Service]
+Type=dbus
+BusName=io.github.mrskyce.rvbkb
+ExecStart=%h/.local/bin/rvbkb daemon
+Restart=on-failure
+NoNewPrivileges=yes

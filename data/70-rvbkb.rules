@@ -1,0 +1,3 @@
+# Let the user of the active local session control the keyboard colour.
+# The number must stay below 73: 73-seat-late.rules turns "uaccess" into an ACL.
+ACTION!="remove", SUBSYSTEM=="hidraw", KERNELS=="0018:0B05:5570.*", TAG+="uaccess"

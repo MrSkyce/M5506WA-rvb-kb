@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<schemalist>
+  <schema id="org.gnome.shell.extensions.rvbkb" path="/org/gnome/shell/extensions/rvbkb/">
+    <key name="alert-color" type="s">
+      <default>'#ff0000'</default>
+      <summary>Colour used while a password field is focused</summary>
+    </key>
+    <key name="custom-base" type="b">
+      <default>false</default>
+      <summary>Use base-color instead of the firmware default</summary>
+    </key>
+    <key name="base-color" type="s">
+      <default>'#ffffff'</default>
+      <summary>Colour used the rest of the time</summary>
+    </key>
+  </schema>
+</schemalist>
