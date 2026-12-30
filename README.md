@@ -3,7 +3,7 @@
 On this laptop, Linux only exposes a white keyboard backlight with a few
 brightness levels, although the hardware is RGB. `rvbkb` controls the colour,
 and its GNOME Shell extension **turns the keyboard red while a password field
-is focused**.
+is focused**, or while `sudo` asks for a password in zsh.
 
 It runs entirely in user space: no kernel module, no DKMS, and nothing to sign
 for Secure Boot.
@@ -29,6 +29,8 @@ What was checked so far:
   for polkit prompts, the lock screen and password fields in Google Chrome 159.
 - **In a headless GNOME Shell 50.1, with a simulated keyboard:** detection in a
   GTK 4 application, and the preferences window.
+- **With simulated hardware only:** the Quick Settings tile and the zsh
+  integration for `sudo`.
 - **Not checked yet:** Firefox and Qt applications.
 
 Check your controller with:
@@ -61,12 +63,20 @@ Log out and back in, then enable the extension:
 gnome-extensions enable rvbkb@mrskyce.github.io
 ```
 
-To remove everything: `make uninstall` and `sudo make uninstall-udev`.
+To cover `sudo` in zsh, also add this line to `~/.zshrc`:
+
+```sh
+source ~/.local/share/rvbkb/rvbkb.zsh
+```
+
+To remove everything, delete that line, then run `make uninstall` and `sudo make uninstall-udev`.
 
 ## Usage
 
-Choose the password colour and an optional resting colour in the extension
-preferences:
+The **Key Colour** tile in Quick Settings (top-right menu) turns the resting
+colour on or off, offers a few presets and opens the preferences, where any
+colour can be chosen, including the password colour. GNOME Settings does not
+accept third-party panels, so the preferences are a separate window:
 
 ```sh
 gnome-extensions prefs rvbkb@mrskyce.github.io
@@ -79,6 +89,7 @@ colour at the next password field:
 ~/.local/bin/rvbkb info           # controller attributes, read-only
 ~/.local/bin/rvbkb color 00ff00   # set a colour (RRGGBB)
 ~/.local/bin/rvbkb auto           # back to the firmware default
+~/.local/bin/rvbkb alert COMMAND  # password colour while COMMAND runs
 ```
 
 Other programs can use the D-Bus session service. `SetBase` sets the resting
@@ -103,12 +114,22 @@ standard behind Windows Dynamic Lighting. On the tested kernel it is bound to
 3. The extension watches which kind of field has the focus and calls the
    service over D-Bus. It never reads what is typed.
 
+### sudo in zsh
+
+`rvbkb.zsh` defines a `sudo` shell function. When `sudo -n -v` reports that a
+password is needed, it runs `sudo -v` with the password colour, then your
+command with the normal colour. The PAM and sudo configurations are untouched,
+and scripts are not affected. To bypass it once, use `command sudo`.
+
 ## Limitations
 
 - **This is a convenience, not a security feature.** A phishing page with a
   password field also turns the keyboard red, and a missing red light proves
   nothing.
-- `sudo`, `ssh` and other terminal prompts are not detected.
+- In terminals, only `sudo` run from zsh is covered, not `ssh`, `su` or other
+  shells.
+- The zsh function may ask for a password that a command-specific `NOPASSWD`
+  rule would have skipped, and asks twice if sudo is set to never remember it.
 - Applications are detected only if they report password fields through the
   Wayland text-input protocol. Qt applications using IBus directly probably do
   not.

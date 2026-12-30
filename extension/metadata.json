@@ -6,5 +6,5 @@
   "session-modes": ["user", "unlock-dialog"],
   "settings-schema": "org.gnome.shell.extensions.rvbkb",
   "url": "https://github.com/MrSkyce/M5506WA-rvb-kb",
-  "version-name": "0.1.0"
+  "version-name": "0.2.0"
 }

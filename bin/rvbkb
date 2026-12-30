@@ -9,12 +9,15 @@ import os
 import re
 import signal
 import struct
+import subprocess
 import sys
 
 HID_ID = "0018:00000B05:00005570"  # bus (I2C) : vendor : product
 BUS_NAME = "io.github.mrskyce.rvbkb"
 OBJECT_PATH = "/io/github/mrskyce/rvbkb"
 INTERFACE = "io.github.mrskyce.rvbkb.Keyboard"
+EXTENSION_SCHEMAS = os.path.expanduser(
+    "~/.local/share/gnome-shell/extensions/rvbkb@mrskyce.github.io/schemas")
 INTROSPECTION = f"""
 <node>
   <interface name="{INTERFACE}">
@@ -168,6 +171,41 @@ def run_daemon():
         apply_color("")
 
 
+def alert_color(Gio, GLib):
+    """Password colour chosen in the GNOME Shell extension."""
+    try:
+        source = Gio.SettingsSchemaSource.new_from_directory(
+            EXTENSION_SCHEMAS, Gio.SettingsSchemaSource.get_default(), True)
+    except GLib.Error:
+        return "ff0000"
+    schema = source.lookup("org.gnome.shell.extensions.rvbkb", False)
+    return Gio.Settings.new_full(schema, None, None).get_string("alert-color")
+
+
+def run_alert(command):
+    """Run a command with the password colour, and return its exit status."""
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    # The service drops the alert when this connection closes, even on a crash.
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        bus.call_sync(BUS_NAME, OBJECT_PATH, INTERFACE, "SetAlert",
+                      GLib.Variant("(s)", (alert_color(Gio, GLib),)), None,
+                      Gio.DBusCallFlags.NONE, 2000, None)
+    except GLib.Error as error:
+        # The colour is optional, the command is not.
+        print(f"rvbkb: {error.message}", file=sys.stderr)
+    with subprocess.Popen(command) as process:
+        while True:
+            try:
+                status = process.wait()
+                return status if status >= 0 else 128 - status
+            except KeyboardInterrupt:
+                pass  # Ctrl+C also reaches the command, which decides
+
+
 def main():
     parser = argparse.ArgumentParser(prog="rvbkb", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -175,6 +213,9 @@ def main():
     color = commands.add_parser("color", help="set the keyboard colour")
     color.add_argument("rgb", metavar="RRGGBB")
     commands.add_parser("auto", help="give control back to the firmware")
+    alert = commands.add_parser(
+        "alert", help="use the password colour while a command runs")
+    alert.add_argument("argv", metavar="COMMAND", nargs=argparse.REMAINDER)
     commands.add_parser("daemon", help="run the D-Bus session service")
     args = parser.parse_args()
     try:
@@ -187,6 +228,10 @@ def main():
             apply_color(parse_color(args.rgb))
         elif args.command == "auto":
             apply_color("")
+        elif args.command == "alert":
+            if not args.argv:
+                parser.error("alert: missing command")
+            sys.exit(run_alert(args.argv))
         else:
             run_daemon()
     except (OSError, ValueError) as error:

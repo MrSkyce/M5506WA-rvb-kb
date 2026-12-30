@@ -9,6 +9,8 @@ import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {Indicator} from './quickSettings.js';
+
 const BUS_NAME = 'io.github.mrskyce.rvbkb';
 const OBJECT_PATH = '/io/github/mrskyce/rvbkb';
 const INTERFACE = 'io.github.mrskyce.rvbkb.Keyboard';
@@ -38,6 +40,9 @@ export default class RvbkbExtension extends Extension {
             'changed::custom-base', () => this._sendBase(),
             'changed::base-color', () => this._sendBase(), this);
 
+        this._indicator = new Indicator(this._settings, () => this.openPreferences());
+        Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
+
         const update = () => this._update();
         global.stage.connectObject('notify::key-focus', update, this);
         global.display.connectObject('notify::focus-window', update, this);
@@ -66,6 +71,8 @@ export default class RvbkbExtension extends Extension {
         global.display.disconnectObject(this);
         global.stage.disconnectObject(this);
         this._settings.disconnectObject(this);
+        this._indicator.destroy();
+        this._indicator = null;
 
         if (this._active)
             this._call('SetAlert', '');
