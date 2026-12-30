@@ -28,11 +28,10 @@ What was checked so far:
 - **On the laptop:** setting colours and returning to the firmware default. The
   colour persists across brightness changes and suspend. The keyboard turns red
   for polkit prompts, the lock screen, password fields in Google Chrome 159 and
-  `sudo` (sudo-rs 0.2.13) in zsh. The Quick Settings tile works.
+  `sudo` (sudo-rs 0.2.13) in zsh. The Quick Settings tile, the
+  flashes, the long-command signal and the Claude Code hooks work.
 - **In a headless GNOME Shell 50.1, with a simulated keyboard:** detection in a
   GTK 4 application, and the preferences window.
-- **With simulated hardware only:** flashes, the long-command signal and the
-  Claude Code hooks.
 - **Not checked yet:** Firefox and Qt applications.
 
 Check your controller with:
